@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Rută livrări</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--txt:#e9ecf1;--mut:#8b93a3;--acc:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);-webkit-text-size-adjust:100%}
+  #map{height:42vh;width:100%;border-bottom:1px solid var(--line)}
+  .wrap{padding:12px 12px calc(24px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+  h1{font-size:18px;margin:4px 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+  .card h2{font-size:14px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+  input,textarea,select{width:100%;background:#0c0e12;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:11px;font-size:16px}
+  textarea{min-height:110px;resize:vertical}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:1}
+  button{background:#252a35;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:15px;cursor:pointer;white-space:nowrap}
+  button.pri{background:var(--acc);border-color:var(--acc);font-weight:600}
+  button.big{width:100%;padding:14px;font-size:17px}
+  button.sm{padding:7px 9px;font-size:13px;flex:0 0 auto}
+  button:disabled{opacity:.5}
+  .fit{flex:0 0 auto}
+  .stop{display:flex;gap:8px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+  .stop:first-child{border-top:none}
+  .num{width:28px;height:28px;border-radius:50%;background:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:0 0 28px}
+  .num.no{background:var(--bad)}
+  .info{flex:1;min-width:0}
+  .info b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis}
+  .info small{color:var(--mut);font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .muted{color:var(--mut);font-size:13px}
+  .status{font-size:13px;color:var(--mut);margin-top:8px;min-height:18px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .chip{background:#0c0e12;border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:13px}
+  .sum{display:flex;gap:10px;margin-bottom:8px}
+  .sum div{flex:1;background:#0c0e12;border-radius:10px;padding:10px;text-align:center}
+  .sum b{display:block;font-size:20px}
+  .done .info b{text-decoration:line-through;color:var(--mut)}
+  .done .num{background:var(--ok)}
+  details summary{cursor:pointer;color:var(--mut);font-size:14px;margin-top:6px}
+  .pick{position:fixed;top:10px;left:50%;transform:translateX(-50%);background:var(--warn);color:#000;padding:10px 14px;border-radius:999px;font-weight:600;z-index:9999;display:none;font-size:14px}
+  .dmark{background:#111;color:#fff;border:2px solid #fff;border-radius:8px;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}
+  .smark{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:12px}
+  .smark.done{background:var(--ok)}
+  a{color:var(--acc)}
+</style>
+</head>
+<body>
+<div id="pickBanner" class="pick">Atinge harta pentru a pune punctul · <u onclick="cancelPick()">anulează</u></div>
+<div id="map"></div>
+<div class="wrap">
+  <h1>🚚 Rută livrări</h1>
+
+  <div class="card">
+    <h2>Depozit (start)</h2>
+    <div id="depotView" class="muted">Nesetat</div>
+    <div class="row" style="margin-top:8px">
+      <input id="depotInput" placeholder="Adresa depozitului">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button onclick="setDepotFromInput()">Caută</button>
+      <button onclick="startPick({type:'depot'})">📍 Pe hartă</button>
+      <button onclick="depotFromGPS()">🛰️ Aici</button>
+    </div>
+    <label class="row muted" style="margin-top:10px;gap:6px">
+      <input type="checkbox" id="roundtrip" style="width:auto;flex:0 0 auto" checked onchange="save()"> Mă întorc la depozit la final
+    </label>
+  </div>
+
+  <div class="card">
+    <h2>Adaugă locuri</h2>
+    <div class="row">
+      <input id="stopName" placeholder="Numele (ex: SmartDent, SmileDent)" onkeydown="if(event.key==='Enter')addStopFromInput()">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="stopAddr" placeholder="Adresa — opțional, o găsesc singur">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="pri" onclick="addStopFromInput()">+ Adaugă</button>
+      <button onclick="startPick({type:'new'})">📍 Pe hartă</button>
+    </div>
+    <div id="savedChips" class="chips"></div>
+    <details>
+      <summary>🤖 Lipește mesaje / comenzi → Claude extrage adresele</summary>
+      <textarea id="aiText" style="margin-top:8px" placeholder="Lipește aici comenzile, mesajele din Telegram/Viber/WhatsApp, sau o listă de clienți și adrese..."></textarea>
+      <button class="pri big" style="margin-top:8px" onclick="extractWithClaude()">Extrage adresele</button>
+      <details>
+        <summary>Setări Claude</summary>
+        <input id="apiKey" type="password" placeholder="Cheia API (sk-ant-...)" style="margin-top:8px" onchange="saveKey()">
+        <select id="model" style="margin-top:8px" onchange="saveKey()">
+          <option value="claude-haiku-5-5">Haiku 5.5 (ieftin, rapid)</option>
+          <option value="claude-sonnet-5-5">Sonnet 5.5 (mai precis)</option>
+        </select>
+        <p class="muted">Cheia rămâne doar pe acest dispozitiv (localStorage). Nu o pune în cod pe GitHub.</p>
+      </details>
+    </details>
+    <div id="addStatus" class="status"></div>
+    <div id="choices"></div>
+  </div>
+
+  <div class="card">
+    <h2>Locuri (<span id="count">0</span>)</h2>
+    <div id="stops"><div class="muted">Niciun loc adăugat.</div></div>
+    <button class="pri big" style="margin-top:10px" id="optBtn" onclick="optimize()">⚡ Optimizează ruta</button>
+    <div id="optStatus" class="status"></div>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none">
+    <h2>Ruta optimă</h2>
+    <div class="sum"><div><b id="totKm">–</b><span class="muted">km</span></div><div><b id="totMin">–</b><span class="muted">timp condus</span></div></div>
+    <div id="legs"></div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="openGoogle()">Google Maps (toată ruta)</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button onclick="clearDone()">Șterge livrate</button>
+      <button onclick="clearAll()">Golește tot</button>
+    </div>
+  </div>
+
+  <p class="muted" style="text-align:center">Hartă © OpenStreetMap · rute OSRM</p>
+</div>
+
+<script>
+const OSRM = 'https://router.project-osrm.org';
+const NOMI = 'https://nominatim.openstreetmap.org';
+let S = load();
+let pickMode = null, markers = [], routeLine = null, depotMarker = null;
+
+const map = L.map('map', {zoomControl:false}).setView([47.0105, 28.8638], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OSM'}).addTo(map);
+map.on('click', onMapClick);
+
+function load(){
+  try { return Object.assign({depot:null, stops:[], saved:[], order:null, roundtrip:true}, JSON.parse(localStorage.getItem('rute_v1')||'{}')); }
+  catch(e){ return {depot:null, stops:[], saved:[], order:null, roundtrip:true}; }
+}
+function save(){
+  S.roundtrip = document.getElementById('roundtrip').checked;
+  try { localStorage.setItem('rute_v1', JSON.stringify(S)); } catch(e){}
+}
+function saveKey(){
+  try {
+    localStorage.setItem('rute_key', document.getElementById('apiKey').value.trim());
+    localStorage.setItem('rute_model', document.getElementById('model').value);
+  } catch(e){}
+}
+function uid(){ return Math.random().toString(36).slice(2,9); }
+function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+// ---------- Geocoding ----------
+let lastGeo = 0;
+async function geocode(q){
+  const wait = 1100 - (Date.now()-lastGeo); if (wait>0) await sleep(wait);
+  lastGeo = Date.now();
+  const tryQ = async (qq) => {
+    const r = await fetch(`${NOMI}/search?format=jsonv2&limit=1&countrycodes=md&accept-language=ro&q=${encodeURIComponent(qq)}`);
+    const j = await r.json(); return j[0] ? {lat:+j[0].lat, lng:+j[0].lon, label:j[0].display_name} : null;
+  };
+  let res = await tryQ(q);
+  if (!res && !/chi[sș]in[aă]u|b[aă]l[tț]i|orhei|ungheni|cahul|soroca|comrat|str[aă]șeni|ialoveni|anenii|criuleni|hînce|hance|c[aă]u[sș]eni|edine[tț]|floreș|drochia|r[îi][sș]can|nisporeni|călăraşi|calarasi/i.test(q)) {
+    await sleep(1100); lastGeo = Date.now();
+    res = await tryQ(q + ', Chișinău');
+  }
+  return res;
+}
+async function reverseGeo(lat,lng){
+  try{
+    const r = await fetch(`${NOMI}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=ro&zoom=18`);
+    const j = await r.json(); return j.display_name || '';
+  }catch(e){ return ''; }
+}
+function shortAddr(s){ return (s||'').split(',').slice(0,3).join(','); }
+
+// ---------- Depot ----------
+async function setDepotFromInput(){
+  const q = document.getElementById('depotInput').value.trim(); if(!q) return;
+  setStatus('addStatus','Caut depozitul…');
+  const g = await geocode(q);
+  if(!g){ setStatus('addStatus','❌ Nu am găsit adresa. Pune depozitul pe hartă.'); return; }
+  S.depot = {lat:g.lat,lng:g.lng,label:q}; S.order=null; save(); render(); map.setView([g.lat,g.lng],15);
+  setStatus('addStatus','');
+}
+function depotFromGPS(){
+  if(!navigator.geolocation){ alertMsg('GPS indisponibil'); return; }
+  setStatus('addStatus','Iau locația…');
+  navigator.geolocation.getCurrentPosition(async p=>{
+    const {latitude:lat, longitude:lng} = p.coords;
+    S.depot = {lat,lng,label:shortAddr(await reverseGeo(lat,lng))||'Locația mea'}; S.order=null;
+    save(); render(); map.setView([lat,lng],15); setStatus('addStatus','');
+  }, ()=>setStatus('addStatus','❌ Nu am primit acces la locație.'), {enableHighAccuracy:true, timeout:10000});
+}
+
+// ---------- Stops ----------
+// ---------- Find a place by NAME (ex: "SmartDent") ----------
+function norm(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,''); }
+function distKm(a,b){ const R=6371,r=Math.PI/180; const dLa=(b.lat-a.lat)*r, dLo=(b.lng-a.lng)*r;
+  const x=Math.sin(dLa/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(x)); }
+
+async function nominatimByName(name){
+  const wait = 1100 - (Date.now()-lastGeo); if (wait>0) await sleep(wait); lastGeo = Date.now();
+  try{
+    const r = await fetch(`${NOMI}/search?format=jsonv2&limit=8&countrycodes=md&accept-language=ro&namedetails=1&q=${encodeURIComponent(name)}`);
+    const j = await r.json(); const k = norm(name);
+    // keep only real places whose name contains what you typed (not streets with similar names)
+    return j.filter(x=>norm(x.name||x.namedetails?.name).includes(k) && x.category!=='highway')
+            .map(x=>({name:x.name||name, addr:shortAddr(x.display_name.replace((x.name||'')+', ','')), lat:+x.lat, lng:+x.lon, src:'hartă'}));
+  }catch(e){ return []; }
+}
+
+async function claudeFindPlace(name){
+  const key = (document.getElementById('apiKey').value||'').trim(); if(!key) return null;
+  const model = document.getElementById('model').value;
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method:'POST',
+    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body: JSON.stringify({model, max_tokens:1500,
+      tools:[{type:'web_search_20250305', name:'web_search', max_uses:3}],
+      system:'Cauți adresa reală a unei firme/clinici din Republica Moldova (de obicei clinici stomatologice sau magazine). Caută pe web (site-ul firmei, Facebook, 999.md, point.md, Google). La final răspunde DOAR cu JSON: {"places":[{"name":"numele + filiala","address":"strada X nr, localitate"}]} — toate filialele găsite, adresele scrise cum se caută pe hartă. Dacă nu găsești nimic: {"places":[]}.',
+      messages:[{role:'user', content:`Unde se află: ${name}`}]})
+  });
+  const j = await r.json(); if(!r.ok) throw new Error(j?.error?.message || r.status);
+  const raw = j.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+  const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}')+1));
+  const out = [];
+  for(const p of (data.places||[]).slice(0,6)){
+    setStatus('addStatus',`📍 Pun pe hartă: ${p.address}`);
+    const g = await geocode(p.address);
+    out.push({name:p.name||name, addr:p.address, lat:g?.lat??null, lng:g?.lng??null, src:'web'});
+  }
+  return out;
+}
+
+// returns list of candidates, closest to depot first
+async function findPlace(name, addr){
+  if(addr){ const g = await geocode(addr); return g ? [{name, addr, lat:g.lat, lng:g.lng}] : []; }
+  const fav = S.saved.find(f=>norm(f.name)===norm(name));
+  if(fav) return [{...fav}];
+  setStatus('addStatus',`🔎 Caut „${name}” pe hartă…`);
+  let c = await nominatimByName(name);
+  if(!c.length){
+    if(!(document.getElementById('apiKey').value||'').trim()){
+      setStatus('addStatus','Nu e pe hartă. Pune cheia Claude în „Setări Claude” ca să-l caut pe internet, sau scrie adresa.'); return [];
+    }
+    setStatus('addStatus',`🤖 Claude caută „${name}” pe internet…`);
+    c = await claudeFindPlace(name) || [];
+  }
+  if(S.depot) c.sort((a,b)=>(a.lat==null)-(b.lat==null) || (a.lat!=null&&b.lat!=null ? distKm(S.depot,a)-distKm(S.depot,b) : 0));
+  return c;
+}
+
+function pushStop(p, note){
+  S.stops.push({id:uid(), name:p.name, addr:p.addr||'', note:note||'', lat:p.lat??null, lng:p.lng??null});
+  S.order=null; save(); render();
+  if(p.lat!=null) map.setView([p.lat,p.lng],15);
+}
+
+let pendingChoices = [];
+function showChoices(list, typedName){
+  pendingChoices = list;
+  document.getElementById('choices').innerHTML =
+    `<div class="muted" style="margin:6px 0">Am găsit ${list.length} locuri pentru „${esc(typedName)}” — alege:</div>` +
+    list.map((p,i)=>`<div class="stop"><div class="info"><b>${esc(p.name)}</b><small>${esc(p.addr||'')}${S.depot&&p.lat!=null?' · '+distKm(S.depot,p).toFixed(1)+' km de depozit':''}${p.lat==null?' · nu e pe hartă':''}</small></div>
+      <button class="sm pri" onclick="pickChoice(${i})">Alege</button></div>`).join('') +
+    `<button class="sm" style="margin-top:6px" onclick="document.getElementById('choices').innerHTML=''">Anulează</button>`;
+}
+function pickChoice(i){
+  const p = pendingChoices[i]; if(!p) return;
+  pushStop(p); document.getElementById('choices').innerHTML='';
+  setStatus('addStatus', p.lat!=null ? `✅ Adăugat: ${p.name}` : '⚠️ Adăugat, dar fără poziție — apasă 📍 și atinge harta.');
+}
+
+async function addStopFromInput(){
+  const name = document.getElementById('stopName').value.trim();
+  const addr = document.getElementById('stopAddr').value.trim();
+  if(!addr && !name) return;
+  document.getElementById('choices').innerHTML='';
+  try{
+    const c = await findPlace(name||addr, addr);
+    document.getElementById('stopName').value=''; document.getElementById('stopAddr').value='';
+    if(c.length===1){ pushStop(c[0]); setStatus('addStatus', c[0].lat!=null?`✅ Adăugat: ${c[0].name} — ${c[0].addr||''}`:'⚠️ Adăugat fără poziție — apasă 📍.'); }
+    else if(c.length>1){ setStatus('addStatus',''); showChoices(c, name||addr); }
+    else if(!document.getElementById('addStatus').textContent.startsWith('Nu e pe hartă')){
+      pushStop({name:name||addr, addr});
+      setStatus('addStatus','⚠️ Nu l-am găsit. L-am adăugat — apasă 📍 lângă el și atinge harta unde e.');
+    }
+  }catch(e){ setStatus('addStatus','❌ '+e.message); }
+}
+function removeStop(id){ S.stops = S.stops.filter(s=>s.id!==id); S.order=null; save(); render(); }
+function toggleDone(id){ const s=S.stops.find(x=>x.id===id); if(s){ s.done=!s.done; save(); render(); } }
+function saveFav(id){
+  const s=S.stops.find(x=>x.id===id); if(!s||s.lat==null) return;
+  S.saved = S.saved.filter(f=>f.name!==s.name); S.saved.push({name:s.name, addr:s.addr, lat:s.lat, lng:s.lng});
+  save(); renderChips(); setStatus('addStatus','⭐ Salvat la clienți frecvenți');
+}
+function addFav(i){
+  const f=S.saved[i]; if(!f) return;
+  S.stops.push({id:uid(), ...f}); S.order=null; save(); render();
+}
+function delFav(i, ev){ ev.stopPropagation(); S.saved.splice(i,1); save(); renderChips(); }
+
+// ---------- Map picking ----------
+function startPick(mode){ pickMode = mode; document.getElementById('pickBanner').style.display='block'; window.scrollTo({top:0,behavior:'smooth'}); }
+function cancelPick(){ pickMode=null; document.getElementById('pickBanner').style.display='none'; }
+async function onMapClick(e){
+  if(!pickMode) return;
+  const {lat,lng} = e.latlng; const mode = pickMode; cancelPick();
+  const label = shortAddr(await reverseGeo(lat,lng));
+  if(mode.type==='depot'){ S.depot={lat,lng,label:label||'Depozit'}; }
+  else if(mode.type==='new'){
+    const name = document.getElementById('stopName').value.trim() || label || 'Punct';
+    S.stops.push({id:uid(), name, addr:label, lat, lng});
+    document.getElementById('stopName').value='';
+  } else if(mode.type==='stop'){
+    const s=S.stops.find(x=>x.id===mode.id); if(s){ s.lat=lat; s.lng=lng; if(!s.addr) s.addr=label; }
+  }
+  S.order=null; save(); render();
+}
+
+// ---------- Claude extraction ----------
+async function extractWithClaude(){
+  const text = document.getElementById('aiText').value.trim();
+  const key = document.getElementById('apiKey').value.trim();
+  const model = document.getElementById('model').value;
+  if(!text) return;
+  if(!key){ setStatus('addStatus','Pune cheia API în „Setări Claude”.'); return; }
+  setStatus('addStatus','🤖 Claude citește mesajele…');
+  const sys = `Extragi locurile de livrare din mesaje despre comenzi (Republica Moldova). Răspunde DOAR cu JSON valid, fără alt text:
+{"stops":[{"name":"client sau firmă","address":"adresa completă cu stradă, număr și localitate","note":"ce trebuie livrat, scurt"}]}
+Reguli: un obiect per loc distinct; unește comenzile pentru același client/adresă; dacă adresa e scrisă, completeaz-o cu localitatea (implicit Chișinău) cum ar căuta-o pe hartă (ex: "strada Ismail 88, Chișinău"); dacă e doar numele clinicii/firmei fără adresă, lasă "address":"" — o caut eu după nume.`;
+  try{
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method:'POST',
+      headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body: JSON.stringify({model, max_tokens:2000, system:sys, messages:[{role:'user', content:text}]})
+    });
+    const j = await r.json();
+    if(!r.ok) throw new Error(j?.error?.message || r.status);
+    const raw = j.content.map(c=>c.text||'').join('');
+    const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}')+1));
+    const list = data.stops||[];
+    let ok=0, bad=[];
+    for(let i=0;i<list.length;i++){
+      const it = list[i];
+      setStatus('addStatus',`📍 Caut pe hartă ${i+1}/${list.length}: ${it.name}`);
+      let c = [];
+      try { c = await findPlace(it.name, it.address); } catch(e){}
+      const p = c.find(x=>x.lat!=null);   // closest branch to depot
+      S.stops.push({id:uid(), name:p?.name||it.name, addr:p?.addr||it.address||'', note:(it.note||'')+(c.length>1?' · cea mai apropiată filială':''), lat:p?.lat??null, lng:p?.lng??null});
+      p ? ok++ : bad.push(it.name);
+    }
+    S.order=null; save(); render();
+    let msg = `✅ ${ok} locuri adăugate.`;
+    if(bad.length) msg += ` ⚠️ Negăsite: ${bad.join(', ')} (apasă 📍 și atinge harta).`;
+    setStatus('addStatus', msg);
+    document.getElementById('aiText').value='';
+  }catch(e){ setStatus('addStatus','❌ Eroare Claude: '+e.message); }
+}
+
+// ---------- Optimization ----------
+async function optimize(){
+  save();
+  if(!S.depot){ setStatus('optStatus','Setează întâi depozitul.'); return; }
+  const stops = S.stops.filter(s=>s.lat!=null && !s.done);
+  if(!stops.length){ setStatus('optStatus','Nu sunt locuri cu poziție pe hartă.'); return; }
+  const btn = document.getElementById('optBtn'); btn.disabled=true;
+  setStatus('optStatus','Calculez distanțele reale pe drumuri…');
+  try{
+    const pts = [S.depot, ...stops];
+    const coords = pts.map(p=>`${p.lng},${p.lat}`).join(';');
+    const r = await fetch(`${OSRM}/table/v1/driving/${coords}?annotations=duration,distance`);
+    const j = await r.json(); if(j.code!=='Ok') throw new Error(j.message||j.code);
+    const D = j.durations.map(row=>row.map(v=>v==null?1e9:v));
+    const order = solveTSP(D, S.roundtrip);                      // indices into pts, starting with 0
+    S.order = order.slice(1).map(i=>stops[i-1].id);
+    const seq = order.map(i=>pts[i]); if(S.roundtrip) seq.push(S.depot);
+    const rr = await fetch(`${OSRM}/route/v1/driving/${seq.map(p=>`${p.lng},${p.lat}`).join(';')}?overview=full&geometries=geojson`);
+    const rj = await rr.json(); if(rj.code!=='Ok') throw new Error(rj.message||rj.code);
+    const route = rj.routes[0];
+    S.result = {km:route.distance/1000, min:route.duration/60, legs:route.legs.map(l=>({km:l.distance/1000,min:l.duration/60})), geo:route.geometry.coordinates};
+    save(); render(true);
+    setStatus('optStatus','');
+  }catch(e){ setStatus('optStatus','❌ '+e.message); }
+  btn.disabled=false;
+}
+
+function tourCost(D, t, closed){
+  let c=0; for(let i=0;i<t.length-1;i++) c+=D[t[i]][t[i+1]];
+  if(closed) c+=D[t[t.length-1]][t[0]];
+  return c;
+}
+function solveTSP(D, closed){
+  const n = D.length; const rest = [...Array(n).keys()].slice(1);
+  if(rest.length<=8){                                           // exact
+    let best=null, bc=Infinity;
+    const perm=(arr,l)=>{ if(l===arr.length){ const t=[0,...arr]; const c=tourCost(D,t,closed); if(c<bc){bc=c;best=t;} return; }
+      for(let i=l;i<arr.length;i++){ [arr[l],arr[i]]=[arr[i],arr[l]]; perm(arr,l+1); [arr[l],arr[i]]=[arr[i],arr[l]]; } };
+    perm(rest.slice(),0); return best;
+  }
+  // nearest neighbour + 2-opt + or-opt
+  let t=[0], left=new Set(rest);
+  while(left.size){ const last=t[t.length-1]; let bj=null,bv=Infinity; for(const j of left) if(D[last][j]<bv){bv=D[last][j];bj=j;} t.push(bj); left.delete(bj); }
+  let bc=tourCost(D,t,closed), improved=true, guard=0;
+  while(improved && guard++<200){
+    improved=false;
+    for(let i=1;i<t.length-1;i++) for(let k=i+1;k<t.length;k++){
+      const nt=[...t.slice(0,i), ...t.slice(i,k+1).reverse(), ...t.slice(k+1)];
+      const c=tourCost(D,nt,closed); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
+    }
+    for(let i=1;i<t.length;i++) for(let j=1;j<t.length;j++){ if(i===j) continue;
+      const nt=t.slice(); const [x]=nt.splice(i,1); nt.splice(j,0,x);
+      const c=tourCost(D,nt,closed); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
+    }
+  }
+  return t;
+}
+
+// ---------- Navigation links ----------
+function gmaps(lat,lng){ return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`; }
+function waze(lat,lng){ return `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`; }
+function openGoogle(){
+  const seq = orderedStops().filter(s=>!s.done);
+  if(!seq.length) return;
+  const all = [...seq.map(s=>`${s.lat},${s.lng}`)]; if(S.roundtrip) all.push(`${S.depot.lat},${S.depot.lng}`);
+  const dest = all.pop();
+  const url = `https://www.google.com/maps/dir/?api=1&origin=${S.depot.lat},${S.depot.lng}&destination=${dest}&waypoints=${encodeURIComponent(all.slice(0,9).join('|'))}&travelmode=driving`;
+  window.open(url,'_blank');
+  if(all.length>9) setStatus('optStatus','ℹ️ Google Maps primește max. 9 opriri — folosește butoanele „Mergi” de la fiecare loc pentru restul.');
+}
+function orderedStops(){
+  if(!S.order) return S.stops;
+  const m = new Map(S.stops.map(s=>[s.id,s]));
+  const o = S.order.map(id=>m.get(id)).filter(Boolean);
+  return [...o, ...S.stops.filter(s=>!S.order.includes(s.id))];
+}
+function clearDone(){ S.stops=S.stops.filter(s=>!s.done); S.order=null; S.result=null; save(); render(); }
+function clearAll(){ if(!confirm('Ștergi toate locurile?')) return; S.stops=[]; S.order=null; S.result=null; save(); render(); }
+
+// ---------- Render ----------
+function setStatus(id,t){ document.getElementById(id).textContent=t; }
+function alertMsg(t){ setStatus('addStatus',t); }
+function renderChips(){
+  document.getElementById('savedChips').innerHTML = S.saved.map((f,i)=>
+    `<span class="chip" onclick="addFav(${i})">⭐ ${esc(f.name)} <span onclick="delFav(${i},event)" style="color:var(--mut)">✕</span></span>`).join('');
+}
+function render(fit){
+  document.getElementById('roundtrip').checked = S.roundtrip!==false;
+  document.getElementById('depotView').innerHTML = S.depot ? `🏭 <b>${esc(S.depot.label)}</b>` : 'Nesetat';
+  const list = orderedStops();
+  document.getElementById('count').textContent = list.length;
+  const legs = S.order && S.result ? S.result.legs : null;
+  let pos = 0;
+  document.getElementById('stops').innerHTML = list.length ? list.map(s=>{
+    const has = s.lat!=null; const inOrder = S.order && S.order.includes(s.id) && !s.done;
+    const n = inOrder ? ++pos : '';
+    const leg = inOrder && legs ? legs[pos-1] : null;
+    return `<div class="stop ${s.done?'done':''}">
+      <div class="num ${has?'':'no'}">${has ? (s.done?'✓':(n||'•')) : '!'}</div>
+      <div class="info"><b>${esc(s.name)}</b>
+        <small>${esc(s.addr||'')}${s.note?' · '+esc(s.note):''}</small>
+        ${leg?`<small>↳ ${leg.km.toFixed(1)} km · ${Math.round(leg.min)} min de la precedentul</small>`:''}
+        ${has?'':'<small style="color:var(--bad)">Negăsit — apasă 📍 și atinge harta</small>'}
+      </div>
+      ${has && inOrder ? `<button class="sm" onclick="window.open('${waze(s.lat,s.lng)}','_blank')">Waze</button><button class="sm" onclick="window.open('${gmaps(s.lat,s.lng)}','_blank')">Mergi</button>`:''}
+      ${has && S.order ? `<button class="sm" onclick="toggleDone('${s.id}')">${s.done?'↩︎':'✓'}</button>`:''}
+      <button class="sm" onclick="startPick({type:'stop',id:'${s.id}'})">📍</button>
+      ${has?`<button class="sm" onclick="saveFav('${s.id}')">⭐</button>`:''}
+      <button class="sm" onclick="removeStop('${s.id}')">✕</button>
+    </div>`;
+  }).join('') : '<div class="muted">Niciun loc adăugat.</div>';
+
+  const rc = document.getElementById('resultCard');
+  if(S.order && S.result){
+    rc.style.display='block';
+    document.getElementById('totKm').textContent = S.result.km.toFixed(1);
+    const m = Math.round(S.result.min);
+    document.getElementById('totMin').textContent = m>=60 ? `${Math.floor(m/60)}h ${m%60}m` : `${m} min`;
+    document.getElementById('legs').innerHTML = S.roundtrip && legs ? `<div class="muted">Întoarcere la depozit: ${legs[legs.length-1].km.toFixed(1)} km · ${Math.round(legs[legs.length-1].min)} min</div>` : '';
+  } else rc.style.display='none';
+
+  // map
+  markers.forEach(m=>m.remove()); markers=[];
+  if(routeLine){ routeLine.remove(); routeLine=null; }
+  const bounds=[];
+  if(S.depot){
+    markers.push(L.marker([S.depot.lat,S.depot.lng],{icon:L.divIcon({className:'dmark',html:'D',iconSize:[28,28]})}).addTo(map).bindPopup('Depozit'));
+    bounds.push([S.depot.lat,S.depot.lng]);
+  }
+  pos=0;
+  list.forEach(s=>{
+    if(s.lat==null) return;
+    const inOrder = S.order && S.order.includes(s.id) && !s.done;
+    const label = s.done ? '✓' : (inOrder ? ++pos : '•');
+    markers.push(L.marker([s.lat,s.lng],{icon:L.divIcon({className:'smark'+(s.done?' done':''),html:String(label),iconSize:[26,26]})}).addTo(map).bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.addr||'')}`));
+    bounds.push([s.lat,s.lng]);
+  });
+  if(S.order && S.result?.geo){
+    routeLine = L.polyline(S.result.geo.map(([x,y])=>[y,x]),{color:'#3b82f6',weight:5,opacity:.85}).addTo(map);
+  }
+  renderChips();
+  if(fit && bounds.length) map.fitBounds(bounds,{padding:[30,30]});
+}
+
+try{
+  document.getElementById('apiKey').value = localStorage.getItem('rute_key')||'';
+  document.getElementById('model').value = localStorage.getItem('rute_model')||'claude-haiku-5-5';
+}catch(e){}
+render(true);
+</script>
+</body>
+</html>
