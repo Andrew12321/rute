@@ -91,7 +91,8 @@
       <button class="pri big" style="margin-top:8px" onclick="extractWithClaude()">Extrage adresele</button>
       <details>
         <summary>Setări Claude</summary>
-        <input id="apiKey" type="password" placeholder="Cheia API (sk-ant-...)" style="margin-top:8px" onchange="saveKey()">
+        <input id="apiKey" type="password" placeholder="Cheia API (sk-ant-...)" style="margin-top:8px" oninput="saveKey()" onchange="saveKey()" onpaste="setTimeout(saveKey,50)" autocomplete="off">
+        <div id="keyStatus" class="muted" style="margin-top:6px"></div>
         <select id="model" style="margin-top:8px" onchange="saveKey()">
           <option value="claude-haiku-5-5">Haiku 5.5 (ieftin, rapid)</option>
           <option value="claude-sonnet-5-5">Sonnet 5.5 (mai precis)</option>
@@ -145,10 +146,22 @@ function save(){
   try { localStorage.setItem('rute_v1', JSON.stringify(S)); } catch(e){}
 }
 function saveKey(){
+  const k = document.getElementById('apiKey').value.trim();
   try {
-    localStorage.setItem('rute_key', document.getElementById('apiKey').value.trim());
+    localStorage.setItem('rute_key', k);
     localStorage.setItem('rute_model', document.getElementById('model').value);
+    document.cookie = 'rute_key='+encodeURIComponent(k)+';max-age=31536000;path=/;SameSite=Strict;Secure';
   } catch(e){}
+  showKeyStatus();
+}
+function loadKey(){
+  let k = ''; try { k = localStorage.getItem('rute_key')||''; } catch(e){}
+  if(!k){ const m = document.cookie.match(/(?:^|; )rute_key=([^;]*)/); if(m){ k = decodeURIComponent(m[1]); try{ localStorage.setItem('rute_key',k); }catch(e){} } }
+  return k;
+}
+function showKeyStatus(){
+  const k = document.getElementById('apiKey').value.trim();
+  document.getElementById('keyStatus').textContent = k ? '✅ Cheie salvată pe acest dispozitiv (…'+k.slice(-4)+')' : 'Nicio cheie salvată';
 }
 function uid(){ return Math.random().toString(36).slice(2,9); }
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -508,10 +521,12 @@ function render(fit){
 }
 
 try{
-  document.getElementById('apiKey').value = localStorage.getItem('rute_key')||'';
+  document.getElementById('apiKey').value = loadKey();
   document.getElementById('model').value = localStorage.getItem('rute_model')||'claude-haiku-5-5';
 }catch(e){}
 render(true);
+showKeyStatus();
+try{ navigator.storage?.persist?.(); }catch(e){}
 </script>
 </body>
 </html>
