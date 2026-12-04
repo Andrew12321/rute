@@ -65,11 +65,26 @@
     <div class="row" style="margin-top:8px">
       <button onclick="setDepotFromInput()">Caută</button>
       <button onclick="startPick({type:'depot'})">📍 Pe hartă</button>
-      <button onclick="depotFromGPS()">🛰️ Aici</button>
+      <button onclick="gpsTo('depot')">🛰️ Aici</button>
     </div>
-    <label class="row muted" style="margin-top:10px;gap:6px">
-      <input type="checkbox" id="roundtrip" style="width:auto;flex:0 0 auto" checked onchange="save()"> Mă întorc la depozit la final
-    </label>
+  </div>
+
+  <div class="card">
+    <h2>Final (unde termin)</h2>
+    <select id="endMode" onchange="setEndMode(this.value)">
+      <option value="depot">Mă întorc la depozit</option>
+      <option value="place">Termin într-un loc anume (acasă, oficiu…)</option>
+      <option value="last">Termin la ultimul client (oriunde)</option>
+    </select>
+    <div id="endBox" style="display:none;margin-top:8px">
+      <div id="endView" class="muted">Nesetat</div>
+      <div class="row" style="margin-top:8px"><input id="endInput" placeholder="Adresa sau numele locului final" onkeydown="if(event.key==='Enter')setEndFromInput()"></div>
+      <div class="row" style="margin-top:8px">
+        <button onclick="setEndFromInput()">Caută</button>
+        <button onclick="startPick({type:'end'})">📍 Pe hartă</button>
+        <button onclick="gpsTo('end')">🛰️ Aici</button>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -138,11 +153,11 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, a
 map.on('click', onMapClick);
 
 function load(){
-  try { return Object.assign({depot:null, stops:[], saved:[], order:null, roundtrip:true}, JSON.parse(localStorage.getItem('rute_v1')||'{}')); }
-  catch(e){ return {depot:null, stops:[], saved:[], order:null, roundtrip:true}; }
+  try { const s = Object.assign({depot:null, end:null, stops:[], saved:[], order:null, roundtrip:true}, JSON.parse(localStorage.getItem('rute_v1')||'{}'));
+    if(!s.endMode) s.endMode = s.roundtrip===false ? 'last' : 'depot'; return s; }
+  catch(e){ return {depot:null, end:null, endMode:'depot', stops:[], saved:[], order:null}; }
 }
 function save(){
-  S.roundtrip = document.getElementById('roundtrip').checked;
   try { localStorage.setItem('rute_v1', JSON.stringify(S)); } catch(e){}
 }
 function saveKey(){
@@ -200,14 +215,28 @@ async function setDepotFromInput(){
   S.depot = {lat:g.lat,lng:g.lng,label:q}; S.order=null; save(); render(); map.setView([g.lat,g.lng],15);
   setStatus('addStatus','');
 }
-function depotFromGPS(){
-  if(!navigator.geolocation){ alertMsg('GPS indisponibil'); return; }
+function gpsTo(target){
+  if(!navigator.geolocation){ setStatus('addStatus','GPS indisponibil'); return; }
   setStatus('addStatus','Iau locația…');
   navigator.geolocation.getCurrentPosition(async p=>{
     const {latitude:lat, longitude:lng} = p.coords;
-    S.depot = {lat,lng,label:shortAddr(await reverseGeo(lat,lng))||'Locația mea'}; S.order=null;
-    save(); render(); map.setView([lat,lng],15); setStatus('addStatus','');
+    const pt = {lat,lng,label:shortAddr(await reverseGeo(lat,lng))||'Locația mea'};
+    if(target==='end') S.end = pt; else S.depot = pt;
+    S.order=null; S.result=null; save(); render(); map.setView([lat,lng],15); setStatus('addStatus','');
   }, ()=>setStatus('addStatus','❌ Nu am primit acces la locație.'), {enableHighAccuracy:true, timeout:10000});
+}
+function setEndMode(m){ S.endMode=m; S.order=null; S.result=null; save(); render(); }
+async function setEndFromInput(){
+  const q = document.getElementById('endInput').value.trim(); if(!q) return;
+  setStatus('optStatus','Caut locul final…');
+  let p = null;
+  const fav = S.saved.find(f=>norm(f.name)===norm(q));
+  if(fav) p = {lat:fav.lat,lng:fav.lng,label:fav.name};
+  if(!p){ const g = await geocode(q); if(g) p = {lat:g.lat,lng:g.lng,label:q}; }
+  if(!p){ try{ const c = (await findPlace(q,'')).find(x=>x.lat!=null); if(c) p={lat:c.lat,lng:c.lng,label:c.name+(c.addr?' — '+c.addr:'')}; }catch(e){} }
+  if(!p){ setStatus('optStatus','❌ Nu am găsit locul final. Pune-l pe hartă cu 📍.'); return; }
+  S.end = p; S.order=null; S.result=null; save(); render(); map.setView([p.lat,p.lng],15);
+  document.getElementById('endInput').value=''; setStatus('optStatus','');
 }
 
 // ---------- Stops ----------
@@ -326,6 +355,7 @@ async function onMapClick(e){
   const {lat,lng} = e.latlng; const mode = pickMode; cancelPick();
   const label = shortAddr(await reverseGeo(lat,lng));
   if(mode.type==='depot'){ S.depot={lat,lng,label:label||'Depozit'}; }
+  else if(mode.type==='end'){ S.end={lat,lng,label:label||'Final'}; }
   else if(mode.type==='new'){
     const name = document.getElementById('stopName').value.trim() || label || 'Punct';
     S.stops.push({id:uid(), name, addr:label, lat, lng});
@@ -385,14 +415,17 @@ async function optimize(){
   const btn = document.getElementById('optBtn'); btn.disabled=true;
   setStatus('optStatus','Calculez distanțele reale pe drumuri…');
   try{
-    const pts = [S.depot, ...stops];
+    if(S.endMode==='place' && !S.end){ throw new Error('Setează locul final sau alege altă opțiune la „Final”.'); }
+    const closed = S.endMode==='depot';
+    const pts = [S.depot, ...stops]; let E = null;
+    if(S.endMode==='place'){ pts.push(S.end); E = pts.length-1; }
     const coords = pts.map(p=>`${p.lng},${p.lat}`).join(';');
     const r = await fetch(`${OSRM}/table/v1/driving/${coords}?annotations=duration,distance`);
     const j = await r.json(); if(j.code!=='Ok') throw new Error(j.message||j.code);
     const D = j.durations.map(row=>row.map(v=>v==null?1e9:v));
-    const order = solveTSP(D, S.roundtrip);                      // indices into pts, starting with 0
+    const order = solveTSP(D, closed, E);                        // indices into pts, starting with 0
     S.order = order.slice(1).map(i=>stops[i-1].id);
-    const seq = order.map(i=>pts[i]); if(S.roundtrip) seq.push(S.depot);
+    const seq = order.map(i=>pts[i]); if(closed) seq.push(S.depot); else if(E!=null) seq.push(S.end);
     const rr = await fetch(`${OSRM}/route/v1/driving/${seq.map(p=>`${p.lng},${p.lat}`).join(';')}?overview=full&geometries=geojson`);
     const rj = await rr.json(); if(rj.code!=='Ok') throw new Error(rj.message||rj.code);
     const route = rj.routes[0];
@@ -403,32 +436,35 @@ async function optimize(){
   btn.disabled=false;
 }
 
-function tourCost(D, t, closed){
+function tourCost(D, t, closed, E){
   let c=0; for(let i=0;i<t.length-1;i++) c+=D[t[i]][t[i+1]];
   if(closed) c+=D[t[t.length-1]][t[0]];
+  if(E!=null) c+=D[t[t.length-1]][E];
   return c;
 }
-function solveTSP(D, closed){
-  const n = D.length; const rest = [...Array(n).keys()].slice(1);
+// t = [0, stops...]; closed = back to depot; E = fixed final point index (not in t)
+function solveTSP(D, closed, E=null){
+  const n = D.length; const rest = [...Array(n).keys()].slice(1).filter(i=>i!==E);
+  const cost = t => tourCost(D,t,closed,E);
   if(rest.length<=8){                                           // exact
     let best=null, bc=Infinity;
-    const perm=(arr,l)=>{ if(l===arr.length){ const t=[0,...arr]; const c=tourCost(D,t,closed); if(c<bc){bc=c;best=t;} return; }
+    const perm=(arr,l)=>{ if(l===arr.length){ const t=[0,...arr]; const c=cost(t); if(c<bc){bc=c;best=t;} return; }
       for(let i=l;i<arr.length;i++){ [arr[l],arr[i]]=[arr[i],arr[l]]; perm(arr,l+1); [arr[l],arr[i]]=[arr[i],arr[l]]; } };
     perm(rest.slice(),0); return best;
   }
   // nearest neighbour + 2-opt + or-opt
   let t=[0], left=new Set(rest);
   while(left.size){ const last=t[t.length-1]; let bj=null,bv=Infinity; for(const j of left) if(D[last][j]<bv){bv=D[last][j];bj=j;} t.push(bj); left.delete(bj); }
-  let bc=tourCost(D,t,closed), improved=true, guard=0;
+  let bc=cost(t), improved=true, guard=0;
   while(improved && guard++<200){
     improved=false;
     for(let i=1;i<t.length-1;i++) for(let k=i+1;k<t.length;k++){
       const nt=[...t.slice(0,i), ...t.slice(i,k+1).reverse(), ...t.slice(k+1)];
-      const c=tourCost(D,nt,closed); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
+      const c=cost(nt); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
     }
     for(let i=1;i<t.length;i++) for(let j=1;j<t.length;j++){ if(i===j) continue;
       const nt=t.slice(); const [x]=nt.splice(i,1); nt.splice(j,0,x);
-      const c=tourCost(D,nt,closed); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
+      const c=cost(nt); if(c+1e-6<bc){t=nt;bc=c;improved=true;}
     }
   }
   return t;
@@ -440,7 +476,7 @@ function waze(lat,lng){ return `https://waze.com/ul?ll=${lat},${lng}&navigate=ye
 function openGoogle(){
   const seq = orderedStops().filter(s=>!s.done);
   if(!seq.length) return;
-  const all = [...seq.map(s=>`${s.lat},${s.lng}`)]; if(S.roundtrip) all.push(`${S.depot.lat},${S.depot.lng}`);
+  const all = [...seq.map(s=>`${s.lat},${s.lng}`)]; if(S.endMode==='depot') all.push(`${S.depot.lat},${S.depot.lng}`); else if(S.endMode==='place'&&S.end) all.push(`${S.end.lat},${S.end.lng}`);
   const dest = all.pop();
   const url = `https://www.google.com/maps/dir/?api=1&origin=${S.depot.lat},${S.depot.lng}&destination=${dest}&waypoints=${encodeURIComponent(all.slice(0,9).join('|'))}&travelmode=driving`;
   window.open(url,'_blank');
@@ -463,7 +499,9 @@ function renderChips(){
     `<span class="chip" onclick="addFav(${i})">⭐ ${esc(f.name)} <span onclick="delFav(${i},event)" style="color:var(--mut)">✕</span></span>`).join('');
 }
 function render(fit){
-  document.getElementById('roundtrip').checked = S.roundtrip!==false;
+  document.getElementById('endMode').value = S.endMode||'depot';
+  document.getElementById('endBox').style.display = S.endMode==='place' ? 'block' : 'none';
+  document.getElementById('endView').innerHTML = S.end ? `🏁 <b>${esc(S.end.label)}</b>` : 'Nesetat';
   document.getElementById('depotView').innerHTML = S.depot ? `🏭 <b>${esc(S.depot.label)}</b>` : 'Nesetat';
   const list = orderedStops();
   document.getElementById('count').textContent = list.length;
@@ -494,7 +532,9 @@ function render(fit){
     document.getElementById('totKm').textContent = S.result.km.toFixed(1);
     const m = Math.round(S.result.min);
     document.getElementById('totMin').textContent = m>=60 ? `${Math.floor(m/60)}h ${m%60}m` : `${m} min`;
-    document.getElementById('legs').innerHTML = S.roundtrip && legs ? `<div class="muted">Întoarcere la depozit: ${legs[legs.length-1].km.toFixed(1)} km · ${Math.round(legs[legs.length-1].min)} min</div>` : '';
+    const lastLeg = legs && legs[legs.length-1];
+    document.getElementById('legs').innerHTML = lastLeg && S.endMode==='depot' ? `<div class="muted">↩︎ Întoarcere la depozit: ${lastLeg.km.toFixed(1)} km · ${Math.round(lastLeg.min)} min</div>`
+      : lastLeg && S.endMode==='place' && S.end ? `<div class="muted">🏁 Până la final (${esc(S.end.label)}): ${lastLeg.km.toFixed(1)} km · ${Math.round(lastLeg.min)} min</div>` : '';
   } else rc.style.display='none';
 
   // map
@@ -504,6 +544,10 @@ function render(fit){
   if(S.depot){
     markers.push(L.marker([S.depot.lat,S.depot.lng],{icon:L.divIcon({className:'dmark',html:'D',iconSize:[28,28]})}).addTo(map).bindPopup('Depozit'));
     bounds.push([S.depot.lat,S.depot.lng]);
+  }
+  if(S.endMode==='place' && S.end){
+    markers.push(L.marker([S.end.lat,S.end.lng],{icon:L.divIcon({className:'dmark',html:'🏁',iconSize:[28,28]})}).addTo(map).bindPopup('Final: '+esc(S.end.label)));
+    bounds.push([S.end.lat,S.end.lng]);
   }
   pos=0;
   list.forEach(s=>{
